@@ -1,7 +1,5 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
-using FastReflection.Emit;
 
 namespace FastReflection.Binding
 {
@@ -125,16 +123,10 @@ namespace FastReflection.Binding
         /// Per-argument bound-call conversion (stage 5): the sanctioned set, widening-only numerics.
         /// By-ref targets take the element type; a null by-ref slot supplies its default.
         /// </summary>
-        [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = EmitHelper.MaterializedSignatureJustification)]
         internal static object? Convert(object? value, Type target)
         {
             if (target.IsByRef)
-            {
-                var element = target.GetElementType()!;
-                if (value == null)
-                    return element.IsValueType ? Activator.CreateInstance(element) : null;
-                return Convert(value, element);
-            }
+                return value == null ? null : Convert(value, target.GetElementType()!);
 
             if (value == null)
             {
@@ -225,9 +217,9 @@ namespace FastReflection.Binding
                 // Boxed Nullable<T> reads as T; the Nullable lift/unlift rides the boxing rules.
                 try
                 {
-                    return System.Convert.ChangeType(value, effective, CultureInfo.InvariantCulture);
+                    return ChangeNumeric(value, effective);
                 }
-                catch (Exception e) when (!(e is InvalidCastException))
+                catch (OverflowException)
                 {
                     throw ConversionFailure(value, target);
                 }
@@ -249,7 +241,18 @@ namespace FastReflection.Binding
         }
 
         private static object ChangeNumeric(object value, Type target)
-            => System.Convert.ChangeType(value, target, CultureInfo.InvariantCulture);
+        {
+            if (value is char c) value = (ushort)c;
+            var destination = target == typeof(char) ? typeof(ushort) : target;
+            if (destination != typeof(double) && destination != typeof(float) && destination != typeof(decimal))
+            {
+                if (value is double d) value = Math.Truncate(d);
+                else if (value is float f) value = Math.Truncate((double)f);
+                else if (value is decimal m) value = decimal.Truncate(m);
+            }
+            var converted = System.Convert.ChangeType(value, destination, CultureInfo.InvariantCulture);
+            return target == typeof(char) ? (object)(char)(ushort)converted : converted;
+        }
 
         internal static InvalidCastException ConversionFailure(object? value, Type target)
             => new(value == null

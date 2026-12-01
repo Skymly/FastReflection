@@ -74,51 +74,7 @@ namespace FastReflection.XmlDocs
             if (File.Exists(basePath))
                 return basePath;
 
-            return resolveExternal ? ResolveExternalPath(assembly.GetName(), fileName) : null;
-        }
-
-        // External-docs resolution: the NuGet package cache keeps <PackageId>.xml beside each
-        // lib/ref asset, so a package's docs resolve even when the consuming app did not copy them.
-        private static string? ResolveExternalPath(AssemblyName assemblyName, string fileName)
-        {
-            try
-            {
-                var root = Environment.GetEnvironmentVariable("NUGET_PACKAGES");
-                if (string.IsNullOrEmpty(root))
-                    root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
-
-                // The global-packages cache lowercases every package id on disk — probe the
-                // lowercase path or the read misses on case-sensitive filesystems.
-                var packageDirectory = Path.Combine(root, assemblyName.Name!.ToLowerInvariant());
-                if (!Directory.Exists(packageDirectory))
-                    return null;
-
-                // Package layout is <package>/<version>/.../<file> — take the newest version
-                // directory, not the lexical max (ordinal sorts "9.x" after "10.x").
-                return Directory.GetFiles(packageDirectory, fileName, SearchOption.AllDirectories)
-                    .OrderByDescending(path => PackageVersion(path, packageDirectory))
-                    .FirstOrDefault();
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        // The segment after <package>/ is the version directory. NuGet versions are SemVer —
-        // a leading numeric prefix parses as Version; anything else (or a prerelease tag)
-        // sorts below released versions.
-        private static Version PackageVersion(string path, string packageDirectory)
-        {
-            var separator = packageDirectory.Length;
-            var end = path.IndexOf(Path.DirectorySeparatorChar, separator + 1);
-            if (end < 0)
-                end = path.IndexOf(Path.AltDirectorySeparatorChar, separator + 1);
-            var segment = end < 0 ? path.Substring(separator + 1) : path.Substring(separator + 1, end - separator - 1);
-            var length = 0;
-            while (length < segment.Length && (char.IsDigit(segment[length]) || segment[length] == '.'))
-                length++;
-            return Version.TryParse(segment.Substring(0, length), out var version) ? version : new Version(0, 0);
+            return resolveExternal ? PackageDocs.Resolve(assembly, fileName) : null;
         }
 
         /// <summary>
@@ -156,18 +112,25 @@ namespace FastReflection.XmlDocs
         {
             var sb = new StringBuilder().Append(prefix).Append(':')
                 .Append(GetDefinitionName(member.DeclaringType!)).Append('.')
-                .Append(member.Name);
+                .Append(GetDocumentedMemberName(member.Name));
             if (signature is not null)
                 sb.Append('(').Append(signature).Append(')');
             return sb.ToString();
         }
 
+        private static string GetDocumentedMemberName(string name)
+            => name.Replace('.', '#').Replace('<', '{').Replace('>', '}');
+
         private static string GetMethodElementName(MethodBase method)
         {
             var resolved = (MethodBase)OnDefinition(method);
+            if (resolved is MethodInfo { IsGenericMethod: true, IsGenericMethodDefinition: false } constructed)
+                resolved = constructed.GetGenericMethodDefinition();
             var sb = new StringBuilder("M:")
                 .Append(GetDefinitionName(resolved.DeclaringType!)).Append('.')
-                .Append(resolved is ConstructorInfo ? (resolved.IsStatic ? "#cctor" : "#ctor") : resolved.Name);
+                .Append(resolved is ConstructorInfo ? (resolved.IsStatic ? "#cctor" : "#ctor") : GetDocumentedMemberName(resolved.Name));
+            if (resolved.IsGenericMethod)
+                sb.Append("``").Append(resolved.GetGenericArguments().Length);
             var signature = GetSignature(resolved.GetParameters());
             if (signature is not null)
                 sb.Append('(').Append(signature).Append(')');
@@ -193,7 +156,7 @@ namespace FastReflection.XmlDocs
 
         // Members reflected through a constructed type are documented on the generic definition —
         // the compiler emits signatures in terms of the type parameters, not the type arguments.
-        // The metadata token is definition-scoped, so ResolveMember lands on the definition.
+        // The metadata token identifies the member on the definition.
         [UnconditionalSuppressMessage("Trimming", "IL2026",
             Justification = "Best-effort resolution of a closed-generic member to its definition for doc naming; under trimming a failed resolve falls back to the constructed member, degrading the read to a miss.")]
         private static MemberInfo OnDefinition(MemberInfo member)
@@ -203,6 +166,18 @@ namespace FastReflection.XmlDocs
                 return member;
             try
             {
+                if (member is PropertyInfo)
+                {
+#if NET8_0_OR_GREATER
+                    return declaringType.GetGenericTypeDefinition().GetMemberWithSameMetadataDefinitionAs(member);
+#else
+                    foreach (var property in declaringType.GetGenericTypeDefinition().GetProperties(
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                        if (property.MetadataToken == member.MetadataToken)
+                            return property;
+                    return member;
+#endif
+                }
                 return member.Module.ResolveMember(member.MetadataToken) ?? member;
             }
             catch

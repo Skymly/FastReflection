@@ -363,6 +363,15 @@ namespace FastReflection.Tests
         }
 
         [Fact]
+        public void RefParam_NullStructSlot_UsesZeroInitializedValue()
+        {
+            var invoker = Method(nameof(Sample.ReadSeed)).CreateInvoker();
+            var args = new object?[] { null };
+            Assert.Equal(0, invoker(new Sample(), args));
+            Assert.Equal(0, Assert.IsType<Seeded>(args[0]).Value);
+        }
+
+        [Fact]
         public void RefSlot_BadValue_Throws_NotInvoked()
         {
             var invoker = Method(nameof(Sample.Swap)).CreateInvoker();
@@ -390,6 +399,52 @@ namespace FastReflection.Tests
             Assert.Equal(10, ((SampleStruct)boxed).X);
         }
 
+        [Fact]
+        public void TypedStructPropertySetter_RejectsByValueReceiver()
+        {
+            var property = typeof(SetterStruct).GetProperty(nameof(SetterStruct.Value))!;
+            Assert.Throws<ArgumentException>(() => property.CreateSetter<SetterStruct, int>());
+        }
+
+        [Fact]
+        public void TypedStructFieldSetter_RejectsByValueReceiver()
+        {
+            var field = typeof(SetterStruct).GetField(nameof(SetterStruct.Field))!;
+            Assert.Throws<ArgumentException>(() => field.CreateSetter<SetterStruct, int>());
+        }
+
+        [Fact]
+        public void TypedStructIndexerSetter_RemainsUnsupported()
+        {
+            var indexer = typeof(SetterStruct).GetProperty("Item")!;
+            Assert.Throws<NotSupportedException>(() => indexer.CreateSetter<SetterStruct, int>());
+        }
+
+        [Fact]
+        public void OpenStructSetters_WriteToSameBox()
+        {
+            object boxed = new SetterStruct();
+            typeof(SetterStruct).GetProperty(nameof(SetterStruct.Value))!.CreateSetter()(boxed, 11);
+            typeof(SetterStruct).GetField(nameof(SetterStruct.Field))!.CreateSetter()(boxed, 12);
+            Assert.Equal(11, ((SetterStruct)boxed).Value);
+            Assert.Equal(12, ((SetterStruct)boxed).Field);
+        }
+
+        [Fact]
+        public void TypedReferenceAndStaticStructSetters_WriteValues()
+        {
+            var sample = new Sample();
+            typeof(Sample).GetProperty(nameof(Sample.Value))!.CreateSetter<Sample, int>()(sample, 13);
+            typeof(Sample).GetField(nameof(Sample.PublicField))!.CreateSetter<Sample, int>()(sample, 14);
+            Assert.Equal(13, sample.Value);
+            Assert.Equal(14, sample.PublicField);
+
+            typeof(SetterStruct).GetProperty(nameof(SetterStruct.StaticValue))!.CreateSetter<SetterStruct, int>()(default, 15);
+            typeof(SetterStruct).GetField(nameof(SetterStruct.StaticField))!.CreateSetter<SetterStruct, int>()(default, 16);
+            Assert.Equal(15, SetterStruct.StaticValue);
+            Assert.Equal(16, SetterStruct.StaticField);
+        }
+
         // ============================== trigger order ==============================
 
         [Fact]
@@ -415,6 +470,20 @@ namespace FastReflection.Tests
         }
 
         // ============================== creation ==============================
+
+        [Fact]
+        public void ConstructorFactory_OpenGeneric_ThrowsAtCreation()
+        {
+            var ctor = typeof(List<>).GetConstructor(Type.EmptyTypes)!;
+            Assert.Throws<ArgumentException>(() => ctor.CreateFactory());
+        }
+
+        [Fact]
+        public void ConstructorFactory_ClosedGeneric_CreatesInstance()
+        {
+            var ctor = typeof(List<int>).GetConstructor(Type.EmptyTypes)!;
+            Assert.IsType<List<int>>(ctor.CreateFactory()());
+        }
 
         [Fact]
         public void RefReturnSetter_DynamicCodeGate()

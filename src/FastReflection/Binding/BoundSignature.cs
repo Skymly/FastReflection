@@ -34,6 +34,11 @@ namespace FastReflection.Binding
             TypeArguments = typeArguments;
         }
 
+        internal BoundSignature Owned()
+            => TypeArguments is { Length: > 0 } types
+                ? new BoundSignature(Kind, Name, ArgTypes, Named, NamedTypes, (Type[])types.Clone())
+                : this;
+
         public bool Equals(BoundSignature other)
             => Kind == other.Kind
                && Name == other.Name

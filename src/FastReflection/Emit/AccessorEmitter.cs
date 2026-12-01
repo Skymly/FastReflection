@@ -301,7 +301,8 @@ namespace FastReflection.Emit
         internal static Func<object?> CreateFactory(ConstructorInfo ctor)
         {
             if (ctor == null) throw new ArgumentNullException(nameof(ctor));
-            var dt = DeclaringType(ctor);
+            _ = DeclaringType(ctor);
+            ThrowIfOpenGeneric(ctor);
             if (ctor.GetParameters().Length != 0)
                 throw new ArgumentException("CreateFactory requires a parameterless constructor.", nameof(ctor));
             if (!EmitHelper.DynamicCodeSupported)

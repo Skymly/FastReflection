@@ -325,10 +325,10 @@ namespace FastReflection.Binding
             for (var j = 0; j < namedCount; j++)
             {
                 var p = IndexOfParam(ps, named![j]);
-                if (p < 0 || filled[p]) return null;
+                if (p < 0 || filled[p] || ps[p].WritableByRef) return null;
                 var targetType = ps[p].Type;
                 if (RankOf(namedTypes![j], targetType) < 0) return null;
-                slots[p] = new ArgSlot(ArgSlot.SourceKind.Named, j, targetType, null, ps[p].WritableByRef);
+                slots[p] = new ArgSlot(ArgSlot.SourceKind.Named, j, targetType);
                 filled[p] = true;
                 nTargets[j] = targetType;
             }

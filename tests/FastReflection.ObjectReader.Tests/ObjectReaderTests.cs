@@ -63,6 +63,44 @@ namespace FastReflection.ObjectReader.Tests
             Assert.DoesNotContain("Counter", names);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Create_DefaultSelectionWithWriteOnlyMember_Throws(bool empty)
+        {
+            var rows = empty ? Array.Empty<PartiallyReadable>() : new[] { new PartiallyReadable { Readable = 42 } };
+            Assert.Throws<InvalidOperationException>(() => ObjectReader.Create(rows));
+            Assert.Throws<InvalidOperationException>(() => ObjectReader.Create(typeof(PartiallyReadable), rows));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Create_ExplicitWriteOnlyMember_Throws(bool empty)
+        {
+            var rows = empty ? Array.Empty<PartiallyReadable>() : new[] { new PartiallyReadable { Readable = 42 } };
+            Assert.Throws<InvalidOperationException>(() => ObjectReader.Create(rows, nameof(PartiallyReadable.WriteOnly)));
+            Assert.Throws<InvalidOperationException>(() => ObjectReader.Create(typeof(PartiallyReadable), rows, nameof(PartiallyReadable.WriteOnly)));
+        }
+
+        [Fact]
+        public void Create_UnreadableMemberFailsBeforeObtainingEnumerator()
+        {
+            var rows = new EnumerationSpy<PartiallyReadable>();
+            Assert.Throws<InvalidOperationException>(() => ObjectReader.Create(rows));
+            Assert.Equal(0, rows.GetEnumeratorCalls);
+        }
+
+        [Fact]
+        public void Create_ExplicitReadableMember_ReadsValue()
+        {
+            var rows = new[] { new PartiallyReadable { Readable = 42 } };
+            using var reader = ObjectReader.Create(rows, nameof(PartiallyReadable.Readable));
+            Assert.Equal(1, reader.FieldCount);
+            Assert.True(reader.Read());
+            Assert.Equal(42, reader.GetInt32(0));
+        }
+
         [Fact]
         public void Create_UnknownMember_ThrowsMissingMember()
         {
@@ -234,13 +272,15 @@ namespace FastReflection.ObjectReader.Tests
             using var reader = ObjectReader.Create(ThreePeople(), "Id");
 
             Assert.True(reader.HasRows);
+            Assert.True(reader.HasRows);
             Assert.True(reader.Read()); // the peeked row is not skipped
             Assert.Equal(1, reader.GetValue(0));
             Assert.True(reader.Read());
             Assert.True(reader.Read());
             Assert.True(reader.HasRows); // still positioned on a row
             Assert.False(reader.Read());
-            Assert.False(reader.HasRows);
+            Assert.True(reader.HasRows);
+            Assert.True(reader.HasRows);
         }
 
         [Fact]
@@ -249,7 +289,24 @@ namespace FastReflection.ObjectReader.Tests
             using var reader = ObjectReader.Create(Array.Empty<Person>(), "Id");
 
             Assert.False(reader.HasRows);
+            Assert.False(reader.HasRows);
             Assert.False(reader.Read());
+            Assert.False(reader.HasRows);
+            Assert.False(reader.Read());
+            Assert.False(reader.HasRows);
+        }
+
+        [Fact]
+        public void HasRows_AfterExhaustionWithoutPeek_RemainsTrue()
+        {
+            using var reader = ObjectReader.Create(ThreePeople(), "Id");
+
+            Assert.True(reader.Read());
+            Assert.Equal(1, reader.GetInt32(0));
+            while (reader.Read()) { }
+            Assert.True(reader.HasRows);
+            Assert.False(reader.Read());
+            Assert.True(reader.HasRows);
         }
 
         [Fact]
@@ -316,6 +373,27 @@ namespace FastReflection.ObjectReader.Tests
         }
 
         [Fact]
+        public void GetBytes_MatchesDataTableReaderForLengthAndSlices()
+        {
+            var bytes = new byte[] { 1, 2, 3, 4, 5 };
+            using var table = new DataTable();
+            table.Columns.Add("Bytes", typeof(byte[]));
+            table.Rows.Add(bytes);
+            using var expected = table.CreateDataReader();
+            using var actual = ObjectReader.Create(new[] { new Scalars { Bytes = bytes } }, "Bytes");
+            Assert.True(expected.Read());
+            Assert.True(actual.Read());
+
+            Assert.Equal(5, expected.GetBytes(0, 1, null, 0, 0));
+            Assert.Equal(expected.GetBytes(0, 1, null, 0, 0), actual.GetBytes(0, 1, null, 0, 0));
+            var expectedBuffer = new byte[] { 9, 9, 9, 9, 9, 9 };
+            var actualBuffer = new byte[] { 9, 9, 9, 9, 9, 9 };
+            Assert.Equal(expected.GetBytes(0, 1, expectedBuffer, 2, 3), actual.GetBytes(0, 1, actualBuffer, 2, 3));
+            Assert.Equal(expectedBuffer, actualBuffer);
+            Assert.Equal(new byte[] { 9, 9, 2, 3, 4, 9 }, actualBuffer);
+        }
+
+        [Fact]
         public void GetChars_ReadsCharArrayAndStringAndRejectsOtherColumns()
         {
             var items = new[] { new Scalars { Chars = new[] { 'a', 'b', 'c', 'd' }, Str = "wxyz", Byte = 9 } };
@@ -338,6 +416,38 @@ namespace FastReflection.ObjectReader.Tests
         }
 
         [Fact]
+        public void GetChars_MatchesDataTableReaderForLengthAndSlices()
+        {
+            var chars = new[] { 'a', 'b', 'c', 'd' };
+            using var table = new DataTable();
+            table.Columns.Add("Chars", typeof(char[]));
+            table.Rows.Add(chars);
+            using var expected = table.CreateDataReader();
+            using var actual = ObjectReader.Create(new[] { new Scalars { Chars = chars } }, "Chars");
+            Assert.True(expected.Read());
+            Assert.True(actual.Read());
+
+            Assert.Equal(4, expected.GetChars(0, 1, null, 0, 0));
+            Assert.Equal(expected.GetChars(0, 1, null, 0, 0), actual.GetChars(0, 1, null, 0, 0));
+            var expectedBuffer = new[] { '#', '#', '#', '#', '#' };
+            var actualBuffer = new[] { '#', '#', '#', '#', '#' };
+            Assert.Equal(expected.GetChars(0, 1, expectedBuffer, 1, 2), actual.GetChars(0, 1, actualBuffer, 1, 2));
+            Assert.Equal(expectedBuffer, actualBuffer);
+            Assert.Equal(new[] { '#', 'b', 'c', '#', '#' }, actualBuffer);
+        }
+
+        [Fact]
+        public void GetChars_StringLengthAndSliceWithNonzeroOffsets()
+        {
+            using var reader = ObjectReader.Create(new[] { new Scalars { Str = "wxyz" } }, "Str");
+            Assert.True(reader.Read());
+            Assert.Equal(4, reader.GetChars(0, 1, null, 0, 0));
+            var buffer = new[] { '#', '#', '#', '#', '#' };
+            Assert.Equal(2, reader.GetChars(0, 1, buffer, 1, 2));
+            Assert.Equal(new[] { '#', 'x', 'y', '#', '#' }, buffer);
+        }
+
+        [Fact]
         public void Metadata_Statics()
         {
             using var reader = ObjectReader.Create(ThreePeople(), "Id");
@@ -345,6 +455,19 @@ namespace FastReflection.ObjectReader.Tests
             Assert.Equal(0, reader.Depth);
             Assert.Equal(-1, reader.RecordsAffected);
             Assert.False(reader.NextResult());
+        }
+
+        private sealed class EnumerationSpy<T> : IEnumerable<T>
+        {
+            public int GetEnumeratorCalls { get; private set; }
+
+            public IEnumerator<T> GetEnumerator()
+            {
+                GetEnumeratorCalls++;
+                return Enumerable.Empty<T>().GetEnumerator();
+            }
+
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
         }
     }
 }

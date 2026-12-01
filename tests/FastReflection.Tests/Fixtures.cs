@@ -60,6 +60,7 @@ namespace FastReflection.Tests
         public static void StaticSwap(ref int a, ref int b) { var t = a; a = b; b = t; }
         private bool TrySecret(out int v) { v = 7; return true; }
         public int SumIn(in int a, in int b) => a + b;
+        public int ReadSeed(ref Seeded s) => s.Value;
         private int Secret() => 42;
         public T Echo<T>(T t) => t;
         public ref int RefProp => ref PublicField;
@@ -84,6 +85,21 @@ namespace FastReflection.Tests
         }
 
         private void SecretSwap(ref int a, ref int b) { var t = a; a = b; b = t; }
+    }
+
+    public struct Seeded
+    {
+        public int Value;
+        public Seeded() => Value = 31;
+    }
+
+    public struct SetterStruct
+    {
+        public int Value { get; set; }
+        public int Field;
+        public static int StaticValue { get; set; }
+        public static int StaticField;
+        public int this[int index] { get => Value; set => Value = value; }
     }
 
     public class NoPublicCtor
@@ -159,6 +175,7 @@ namespace FastReflection.Tests
         public int SetOnly { set { } }
         public string? Name { get; set; }
         public int? NullableProp { get; set; }
+        public int CallCount { get; private set; }
         public string Tag = "tag";
         public int IndexValue;
         public static int StaticProp { get; set; }
@@ -175,6 +192,7 @@ namespace FastReflection.Tests
 
         public int Add(int a, int b) => a + b;
         public long Widen(long x) => x;
+        public double WidenDouble(double value) => value;
         public decimal ToDecimal(decimal d) => d;
         public char ToChar(char c) => c;
         public int? Nullables(int? v) => v;
@@ -217,6 +235,9 @@ namespace FastReflection.Tests
 
         public bool TryOut(string s, out int v) => int.TryParse(s, out v);
         public int SumIn(in int a, in int b) => a + b;
+        public int ReadSeed(ref Seeded s) => s.Value;
+        public void Store(out int number) { CallCount++; number = 42; }
+        public void Change(ref int number) { CallCount++; number = 42; }
         public void SetThenThrow(ref int x) { x = 99; throw new InvalidOperationException("boom"); }
         public static int StaticAdd(int a, int b) => a + b;
         public int WithImplicit(int x) => x;

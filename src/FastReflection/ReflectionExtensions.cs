@@ -82,13 +82,20 @@ namespace FastReflection
         /// <param name="property">The property to write.</param>
         /// <returns>The bound setter.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="property"/> is null.</exception>
-        /// <exception cref="ArgumentException">The property has no set accessor.</exception>
+        /// <exception cref="ArgumentException">The property has no set accessor, or an instance setter has a by-value value-type receiver.</exception>
+        /// <exception cref="NotSupportedException">The property is an indexer.</exception>
         /// <exception cref="InvalidCastException">On the returned delegate, the target or the value does not convert to <typeparamref name="TDeclaring"/> or <typeparamref name="TValue"/>.</exception>
         public static Action<TDeclaring, TValue> CreateSetter<TDeclaring, TValue>(this PropertyInfo property)
         {
             if (property == null) throw new ArgumentNullException(nameof(property));
             var set = property.GetSetMethod(true)
                 ?? throw new ArgumentException("Property has no set accessor.", nameof(property));
+            if (!set.IsStatic && typeof(TDeclaring).IsValueType)
+            {
+                if (property.GetIndexParameters().Length != 0)
+                    throw new NotSupportedException("Indexer properties cannot be used as member accessors; use CreateInvoker on the accessor method instead.");
+                throw new ArgumentException("An instance setter cannot write back to a by-value receiver.", nameof(property));
+            }
             try { return (Action<TDeclaring, TValue>)set.CreateDelegate(typeof(Action<TDeclaring, TValue>)); }
             catch (Exception e) when (EmitHelper.IsDelegateBindFailure(e)) { }
             var open = property.CreateSetter();
@@ -135,10 +142,13 @@ namespace FastReflection
         /// <param name="field">The field to write.</param>
         /// <returns>The setter access, typed.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
+        /// <exception cref="ArgumentException">The field is read-only, its declaring type is an open generic, or an instance setter has a by-value value-type receiver.</exception>
         /// <exception cref="InvalidCastException">On the returned delegate, the target or the value does not convert to <typeparamref name="TDeclaring"/> or <typeparamref name="TValue"/>.</exception>
         public static Action<TDeclaring, TValue> CreateSetter<TDeclaring, TValue>(this FieldInfo field)
         {
             if (field == null) throw new ArgumentNullException(nameof(field));
+            if (!field.IsStatic && typeof(TDeclaring).IsValueType)
+                throw new ArgumentException("An instance setter cannot write back to a by-value receiver.", nameof(field));
             var open = field.CreateSetter();
             return (target, value) => open(target, value);
         }
@@ -194,7 +204,7 @@ namespace FastReflection
         /// <param name="ctor">The parameterless constructor to access.</param>
         /// <returns>The factory access.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="ctor"/> is null.</exception>
-        /// <exception cref="ArgumentException">The constructor is not parameterless.</exception>
+        /// <exception cref="ArgumentException">The constructor is not parameterless, or its declaring type is an open generic.</exception>
         /// <remarks>A constructor exception propagates unwrapped through the returned factory.</remarks>
         public static Func<object?> CreateFactory(this ConstructorInfo ctor)
             => AccessorEmitter.CreateFactory(ctor);

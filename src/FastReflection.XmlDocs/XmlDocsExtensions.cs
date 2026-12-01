@@ -117,7 +117,10 @@ namespace FastReflection.XmlDocs
             if (parameter is null)
                 throw new ArgumentNullException(nameof(parameter));
 
-            var element = GetXmlDocsElement(parameter.Member, options);
+            var owner = parameter.Member;
+            if (owner is MethodInfo { Name: "Invoke", DeclaringType: { } type } && type.BaseType == typeof(MulticastDelegate))
+                owner = type;
+            var element = GetXmlDocsElement(owner, options);
             if (element is null)
                 return string.Empty;
 
