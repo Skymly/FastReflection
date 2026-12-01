@@ -15,8 +15,7 @@ using static Nuke.Common.Tools.DotNet.DotNetTasks;
     GitHubActionsImage.UbuntuLatest,
     OnPushBranches = new[] { "main" },
     OnPullRequestBranches = new[] { "main" },
-    InvokedTargets = new[] { nameof(Test), nameof(Coverage) },
-    EnableGitHubToken = true,
+    InvokedTargets = new[] { nameof(Test), nameof(Coverage), nameof(Pack) },
     // Coverage runs on both runners but only one artifact may be uploaded; windows-latest is
     // the primary (full-matrix) leg. !cancelled() keeps the report on gate-failure runs.
     PublishCondition = "runner.os == 'Windows' && !cancelled()")]
@@ -252,9 +251,8 @@ class Build : NukeBuild
     // Benchmark gate (docs/specs/1.0-quality-gates.md): every leg runs the suite under
     // --job short, then each entry in the committed baseline.json is compared against the
     // produced mean NORMALIZED by the run's report-only anchor — a FastReflection row >25%
-    // slower (normalized) fails the job. BCL-baseline rows and reference-library rows are
-    // reported only (and double as the anchor). net10.0 joins automatically once the
-    // benchmark project gains the TFM.
+    // slower (normalized) fails the job. Comparison rows are reported only; a fixed
+    // independent subset supplies the anchor. Legs without a baseline are reported only.
     Target Benchmark => _ => _
         .Produces(BenchmarkDirectory)
         .Executes(() =>
@@ -305,25 +303,33 @@ class Build : NukeBuild
         "DirectCall", "PropertyInfo_GetValue", "MethodInfo_Invoke", "BclMethodInvoker_Invoke", "TryParse_Direct",
     };
 
-    // Hosted runners vary run-to-run by 1.3-1.8x on RAW means — each run is internally
-    // tight (min ≈ median ≈ mean), so the variance is a whole-VM speed factor, not noise
-    // bursts that more iterations could average out. The gate therefore compares each
-    // row's mean NORMALIZED by the run's speed factor: the geo-mean of every produced
-    // report-only row (BCL + reference libraries — FastReflection rows stay out so a
-    // suite-wide library regression is still caught). A ~0ns row like DirectCall cannot
-    // serve as a sample, so a 0.5ns floor applies. "$anchor" in baseline.json stores the
-    // baseline run's factor so ratios stay comparable across runs.
+    // Fixed independent controls reconstruct the baseline anchors from CI run 40330682259;
+    // near-zero DirectCall was omitted at calibration. Other comparison rows are report-only
+    // and do not change this cohort. "$anchor" stores the baseline run's geometric mean.
     const string AnchorKey = "$anchor";
-    const double AnchorFloorNs = 0.5;
+
+    static readonly string[] CommonAnchorRows =
+    {
+        "MemberAccessBenchmarks.PropertyInfo_GetValue", "MemberAccessBenchmarks.MethodInfo_Invoke",
+        "MemberAccessBenchmarks.TryParse_Direct", "ReferenceLibraryBenchmarks.FastMember_AccessorGet",
+        "ReferenceLibraryBenchmarks.FastMember_AccessorSet",
+    };
+    static readonly string[] ModernAnchorRows =
+    {
+        "MemberAccessBenchmarks.BclMethodInvoker_Invoke", "ReferenceLibraryBenchmarks.DotNext_Invoker",
+        "ReferenceLibraryBenchmarks.DotNext_Unreflect",
+    };
 
     static double BenchmarkAnchor(List<(string Name, string Type, string Method, double Mean)> rows, string framework)
     {
-        var means = rows.Where(r => !IsGatedBenchmark(r.Type, r.Method) && r.Mean > AnchorFloorNs)
-            .Select(r => r.Mean)
-            .ToList();
-        Assert.True(means.Count > 0,
-            $"{framework}: no report-only rows produced — cannot compute the normalization anchor for this leg");
-        return Math.Exp(means.Average(Math.Log));
+        var controls = IsNetFrameworkTfm(framework) ? CommonAnchorRows.AsEnumerable() : CommonAnchorRows.Concat(ModernAnchorRows);
+        var means = rows.ToDictionary(r => r.Name, r => r.Mean, StringComparer.Ordinal);
+        return Math.Exp(controls.Average(name =>
+        {
+            Assert.True(means.TryGetValue(name, out var mean) && double.IsFinite(mean) && mean > 0,
+                $"{framework}: missing or invalid anchor control {name}");
+            return Math.Log(mean);
+        }));
     }
 
     static bool IsGatedBenchmark(string type, string method) =>

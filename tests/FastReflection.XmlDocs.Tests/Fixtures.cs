@@ -83,6 +83,36 @@ namespace FastReflection.XmlDocs.Tests
         public T this[T index] => index;
     }
 
+    /// <summary>Label interface summary.</summary>
+    public interface ILabel
+    {
+        /// <summary>Interface run summary.</summary>
+        void Run();
+    }
+
+    /// <summary>Label class summary.</summary>
+    public class Labels : ILabel
+    {
+        /// <summary>Non-generic label summary.</summary>
+        public void Label() { }
+
+        /// <summary>Generic label summary.</summary>
+        public void Label<T>() { }
+
+        /// <summary>Generic echo summary.</summary>
+        /// <param name="value">Echo input.</param>
+        /// <returns>Echo output.</returns>
+        public T Echo<T>(T value) => value;
+
+        /// <summary>Explicit run summary.</summary>
+        void ILabel.Run() { }
+    }
+
+    /// <summary>Predicate marker summary.</summary>
+    /// <param name="n">Input-marker</param>
+    /// <returns>Return-marker</returns>
+    public delegate bool PredicateMarker(int n);
+
     /// <summary>Outer summary.</summary>
     public class Outer
     {

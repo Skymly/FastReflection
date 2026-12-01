@@ -33,34 +33,45 @@ function ExecSafe([scriptblock] $cmd) {
 }
 
 # If dotnet CLI is installed globally, use for execution
-if ($null -ne (Get-Command "dotnet" -ErrorAction SilentlyContinue) -and `
-     $(dotnet --version) -and $LASTEXITCODE -eq 0) {
-    $env:DOTNET_EXE = (Get-Command "dotnet").Source
-}
-else {
-    # Download install script
-    $DotNetInstallFile = "$TempDirectory\dotnet-install.ps1"
-    New-Item -ItemType Directory -Path $TempDirectory -Force | Out-Null
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    (New-Object System.Net.WebClient).DownloadFile($DotNetInstallUrl, $DotNetInstallFile)
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    if ($null -ne (Get-Command "dotnet" -ErrorAction SilentlyContinue) -and `
+         $(dotnet --version) -and $LASTEXITCODE -eq 0) {
+        $env:DOTNET_EXE = (Get-Command "dotnet").Source
+    }
+    else {
+        # Download install script
+        $DotNetInstallFile = "$TempDirectory\dotnet-install.ps1"
+        New-Item -ItemType Directory -Path $TempDirectory -Force | Out-Null
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        (New-Object System.Net.WebClient).DownloadFile($DotNetInstallUrl, $DotNetInstallFile)
 
-    # If global.json exists, load expected version
-    if (Test-Path $DotNetGlobalFile) {
-        $DotNetGlobal = $(Get-Content $DotNetGlobalFile | Out-String | ConvertFrom-Json)
-        if ($DotNetGlobal.PSObject.Properties["sdk"] -and $DotNetGlobal.sdk.PSObject.Properties["version"]) {
-            $DotNetVersion = $DotNetGlobal.sdk.version
+        # If global.json exists, load expected version
+        $DotNetVersion = $null
+        if (Test-Path $DotNetGlobalFile) {
+            $DotNetGlobal = $(Get-Content $DotNetGlobalFile | Out-String | ConvertFrom-Json)
+            if ($DotNetGlobal.PSObject.Properties["sdk"] -and $DotNetGlobal.sdk.PSObject.Properties["version"]) {
+                $DotNetVersion = $DotNetGlobal.sdk.version
+            }
         }
+
+        # Install by channel or version
+        $DotNetDirectory = "$TempDirectory\dotnet-win"
+        if ($DotNetVersion) {
+            ExecSafe { & powershell $DotNetInstallFile -InstallDir $DotNetDirectory -Version $DotNetVersion -NoPath }
+        }
+        else {
+            ExecSafe { & powershell $DotNetInstallFile -InstallDir $DotNetDirectory -Channel $DotNetChannel -NoPath }
+        }
+        $env:DOTNET_EXE = "$DotNetDirectory\dotnet.exe"
+        $env:PATH = "$DotNetDirectory;$env:PATH"
     }
 
-    # Install by channel or version
-    $DotNetDirectory = "$TempDirectory\dotnet-win"
-    if (!(Test-Path $DotNetVersion)) { $DotNetVersion = $DotNetChannel }
-    ExecSafe { & powershell $DotNetInstallFile -InstallDir $DotNetDirectory -Version $DotNetVersion -NoPath }
-    $env:DOTNET_EXE = "$DotNetDirectory\dotnet.exe"
-    $env:PATH = "$DotNetDirectory;$env:PATH"
+    Write-Output "Microsoft (R) .NET SDK version $(& $env:DOTNET_EXE --version)"
+
+    ExecSafe { & $env:DOTNET_EXE build $BuildProjectFile /nodeReuse:false /p:UseSharedCompilation=false -nologo -clp:NoSummary --verbosity quiet }
+    ExecSafe { & $env:DOTNET_EXE run --project $BuildProjectFile --no-build -- $BuildArguments }
 }
-
-Write-Output "Microsoft (R) .NET SDK version $(& $env:DOTNET_EXE --version)"
-
-ExecSafe { & $env:DOTNET_EXE build $BuildProjectFile /nodeReuse:false /p:UseSharedCompilation=false -nologo -clp:NoSummary --verbosity quiet }
-ExecSafe { & $env:DOTNET_EXE run --project $BuildProjectFile --no-build -- $BuildArguments }
+finally {
+    Pop-Location
+}

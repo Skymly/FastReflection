@@ -76,6 +76,54 @@ namespace FastReflection.Tests
         }
 
         [Fact]
+        public void Members_ViewsCannotChangeAnotherConsumer()
+        {
+            var first = TypeAccessor.Create(typeof(ReadOnlyViewFixture));
+            var second = TypeAccessor.Create(typeof(ReadOnlyViewFixture));
+            var view = first.GetMembers();
+            var snapshot = view.ToArray();
+            Assert.Equal(2, snapshot.Length);
+            Assert.Contains(snapshot, member => member.Name == nameof(ReadOnlyViewFixture.Alpha));
+            Assert.Contains(snapshot, member => member.Name == nameof(ReadOnlyViewFixture.Beta));
+
+            AssertCannotOverwrite(view);
+            Assert.Equal(snapshot, view);
+            Assert.Equal(snapshot, first.GetMembers());
+            Assert.Equal(snapshot, second.GetMembers());
+        }
+
+        [Fact]
+        public void MemberNames_ViewsCannotChangeAnotherConsumer()
+        {
+            var first = TypeAccessor.Create(typeof(ReadOnlyViewFixture));
+            var second = TypeAccessor.Create(typeof(ReadOnlyViewFixture));
+            var view = first.GetMemberNames();
+            var snapshot = view.ToArray();
+            Assert.Contains(nameof(ReadOnlyViewFixture.Alpha), snapshot);
+            Assert.Contains(nameof(ReadOnlyViewFixture.Beta), snapshot);
+
+            AssertCannotOverwrite(view);
+            Assert.Equal(snapshot, view);
+            Assert.Equal(snapshot, first.GetMemberNames());
+            Assert.Equal(snapshot, second.GetMemberNames());
+        }
+
+        private static void AssertCannotOverwrite<T>(IReadOnlyList<T> view)
+        {
+            Assert.Equal(view.ToArray(), ((System.Collections.IEnumerable)view).Cast<T>().ToArray());
+            if (view is IList<T> list)
+                Assert.Throws<NotSupportedException>(() => list[0] = list[1]);
+            if (view is System.Collections.ICollection collection)
+                Assert.False(collection.SyncRoot is IList<T>);
+        }
+
+        public sealed class ReadOnlyViewFixture
+        {
+            public int Alpha { get; set; }
+            public int Beta { get; set; }
+        }
+
+        [Fact]
         public void CreateNew_PublicCtor()
         {
             var accessor = TypeAccessor.Create(typeof(Sample));

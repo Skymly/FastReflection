@@ -82,7 +82,7 @@ Func<object?, object?> convert = ReflectionExtensions.CreateConverter(typeof(int
 ```
 
 - 参数转换仅限受认可的集合：恒等转换、引用赋值、拆箱、`Nullable<T>`、枚举↔底层整数，以及 C# 规范中的基元拓宽（含 `→decimal`，不含 `byte→char`）；`null` 仅适用于可空目标。绝不应用用户自定义转换、泛型类型推断、常量窄化与扩展方法查找。
-- `params` 支持常规形态或展开形态绑定；可选参数自动补全；无需替换的候选优于需要补全可选参数的候选。命名参数匹配区分大小写。
+- `params` 支持常规形态或展开形态绑定；可选参数自动补全；无需替换的候选优于需要补全可选参数的候选。命名参数匹配区分大小写。`ref`/`out` 必须按位置传递才能写回；具名 `in` 仍可用。
 - 契约化的失败顺序（[ADR-0004](docs/adr/0004-one-exception-contract-for-emit-and-reflection-completion.md)）：`name` 为 null → `ArgumentNullException`；名称不存在 → `MissingMemberException`；无适用候选 → `MissingMethodException`；最佳匹配平局 → `AmbiguousMatchException`；`args` 为 null → `ArgumentNullException`；target 规则不符 → `ArgumentNullException`/`InvalidCastException`；逐参数转换失败 → `InvalidCastException`；被调用方异常原样透传不包装。`Try*` 仅在查找阶段返回 `false`。
 - 绑定后的 invoker 按成员类别、名称与规范化签名作为键缓存在类型访问器上；没有公开刷新方法，缓存增长仅受限于调用点多样性。
 
@@ -113,7 +113,7 @@ foreach (Member m in TypeAccessor.Create(typeof(Foo)).GetMembers())
 - 索引器属性不是 Member，也不适用 `CreateGetter` / `CreateSetter`。请通过 `CreateInvoker` 调用 `get_Item` / `set_Item`。
 - 开放泛型类型没有类型访问器。开放泛型方法必须先构造为封闭方法，才能被 access 覆盖。
 - `CreateInvoker<TDelegate>()` 使用 `CreateDelegate` 绑定公开精确签名；这种绑定不属于 access。适配绑定（包括 `Ref<T>` 以及 `CreateDelegate` 无法绑定的非公开方法）才属于 access，并在动态代码不可用时抛出异常。
-- `net8.0+` 的 `CreateSpanInvoker` 是基于调用方 `Span<object?>` 缓冲区的 access（引用类型的 span 无法使用 `stackalloc`）。它仍会装箱。当动态代码不可用时，回退至 BCL 的 `MethodInvoker` / `ConstructorInvoker`。
+- `net8.0+` 的 `CreateSpanInvoker` 是基于调用方 `Span<object?>` 缓冲区的 access（引用类型的 span 无法使用 `stackalloc`）。它仍会装箱。当动态代码不可用时，回退至普通反射 `MethodInfo.Invoke` / `ConstructorInfo.Invoke`，复制并转换参数，仅在成功时写回 `ref`/`out`。
 - `CanWrite` 表示该类型访问器可以写入该 Member（包括构造完成后的 init-only 属性）。这并不意味着 C# 源码可以直接赋值，也不会强制校验 `required`。
 - 一个名称至多标识一个 Member，不保证哪一个声明胜出。Ordinal 在其所属的类型访问器之外不具备标识意义。
 
@@ -131,7 +131,7 @@ foreach (Member m in TypeAccessor.Create(typeof(Foo)).GetMembers())
 
 - `CreateInvoker<TDelegate>` 是唯一标注了 `RequiresDynamicCode` 的公开成员 —— 因为适配绑定需要动态代码。`Unreflect<TDelegate>` 是面向公开签名的 AOT 安全精确绑定。
 - `TypeAccessor.Create`、`ObjectAccessor.Create`、`CreateFactory(Type)` 与 `TDelegate` 类型参数带有 `DynamicallyAccessedMembers` 并集标注，因此裁剪时会保留访问器域可发现的成员。
-- 当动态代码不可用时，普通反射能完成的 access 仍可完成（Span invoker 会回退到 BCL `MethodInvoker`/`ConstructorInvoker`）；适配 `Ref<T>` 的绑定则会抛出 `NotSupportedException`。
+- 当动态代码不可用时，普通反射能完成的 access 仍可完成（Span invoker 使用普通反射）；适配 `Ref<T>` 的绑定则会抛出 `NotSupportedException`。
 - CI 中的 linux-x64 `PublishAot` 冒烟应用会对该契约进行端到端验证。附属包遵循同样的标注规范。
 
 静态访问器缓存以强引用将 `Type` 作为键，这会固定可回收的 `AssemblyLoadContext` —— 核心库不做卸载承诺（已在[缓存调研](https://github.com/Skymly/FastReflection/blob/827160a58d0648e69532b56ac408679f0b4c2c24/docs/research/2026-10-24-cache-alc-unload.md)中通过探针验证）。附属包缓存使用 `ConditionalWeakTable`，随程序集一同释放。
@@ -254,8 +254,8 @@ docs/research/                  设计调研笔记
 dotnet build FastReflection.slnx
 dotnet test tests/FastReflection.Tests/FastReflection.Tests.csproj            # 全部目标框架
 dotnet test tests/FastReflection.Tests/FastReflection.Tests.csproj -f net8.0  # 单个目标框架
-dotnet run -c Release -p benchmarks/FastReflection.Benchmarks -f net8.0 -- --job short
-dotnet run -c Release -p benchmarks/FastReflection.Benchmarks -f net472 -- --job short
+dotnet run -c Release --project benchmarks/FastReflection.Benchmarks -f net8.0 -- --job short --filter '*'
+dotnet run -c Release --project benchmarks/FastReflection.Benchmarks -f net472 -- --job short --filter '*'
 ```
 
 ## 发布

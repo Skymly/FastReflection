@@ -160,10 +160,9 @@ namespace FastReflection.Emit
         /// <summary>
         /// Converts every slot of <paramref name="args"/> into <paramref name="converted"/>:
         /// by-value arguments by the contract rule; a non-null by-ref slot by that same rule to the
-        /// element type; a null by-ref slot to a default of the element type so the callee reads it.
+        /// element type; a null by-ref slot is initialized by reflection.
         /// Returns the indices written back to the caller (ref and out only — never in).
         /// </summary>
-        [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = EmitHelper.MaterializedSignatureJustification)]
         private static List<int>? ConvertArgs(ParameterInfo[] ps, object?[] args, object?[] converted)
         {
             List<int>? writeBack = null;
@@ -177,9 +176,7 @@ namespace FastReflection.Emit
                 }
 
                 var el = pt.GetElementType()!;
-                converted[i] = args[i] == null
-                    ? (el.IsValueType ? Activator.CreateInstance(el) : null)
-                    : Convert(args[i], el);
+                converted[i] = args[i] == null ? null : Convert(args[i], el);
                 if (!ps[i].IsIn)
                     (writeBack ??= new List<int>()).Add(i);
             }

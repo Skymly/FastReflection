@@ -12,13 +12,14 @@
        test assemblies; the key is assembly identity, not a secret, so it lives in the repo.
        AssemblyVersion is the package major only (1.0.0.0 across all of 1.x) so .NET Framework
        consumers never need a binding redirect on a minor or patch; FileVersion carries the
-       full package version. $(Version) stays the SemVer source of truth. -->
+       numeric version component. $(Version) stays the SemVer source of truth. -->
   <PropertyGroup>
     <SignAssembly>true</SignAssembly>
     <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)FastReflection.snk</AssemblyOriginatorKeyFile>
     <Version>0.1.0</Version>
-    <AssemblyVersion>$([System.Version]::Parse('$(Version)').Major).0.0.0</AssemblyVersion>
-    <FileVersion>$(Version)</FileVersion>
+    <_ClrVersion>$([System.Text.RegularExpressions.Regex]::Match('$(Version)', '^[0-9]+(?:\.[0-9]+){1,3}').Value)</_ClrVersion>
+    <AssemblyVersion>$([System.Version]::Parse('$(_ClrVersion)').Major).0.0.0</AssemblyVersion>
+    <FileVersion>$(_ClrVersion)</FileVersion>
     <Authors>Skymly</Authors>
   </PropertyGroup>
 

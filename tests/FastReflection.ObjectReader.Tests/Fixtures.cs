@@ -27,6 +27,12 @@ namespace FastReflection.ObjectReader.Tests
         public string? School { get; set; }
     }
 
+    public class PartiallyReadable
+    {
+        public int Readable { get; set; }
+        public int WriteOnly { set { } }
+    }
+
     // One member per remaining DbDataReader typed-getter conversion target, plus the
     // byte[]/char[]/string columns GetBytes and GetChars slice from.
     public class Scalars

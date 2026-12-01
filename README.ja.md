@@ -82,7 +82,7 @@ Func<object?, object?> convert = ReflectionExtensions.CreateConverter(typeof(int
 ```
 
 - 引数変換は許可された集合のみに限定されます：恒等変換、参照代入、ボックス化解除、`Nullable<T>`、列挙型↔基底型、および C# 仕様のプリミティブ拡大変換（`→decimal` を含み、`byte→char` を除く）；`null` は null 許容型ターゲットにのみ適用されます。ユーザー定義変換、ジェネリック型推論、定数縮小変換、拡張メソッド探索は一切適用されません。
-- `params` は通常形式・展開形式の双方でバインドされます；省略可能パラメーターは補完されます；補完なしで一致する候補は補完が必要な候補より優先されます。名前付き引数の一致は大文字・小文字を区別します。
+- `params` は通常形式・展開形式の双方でバインドされます；省略可能パラメーターは補完されます；補完なしで一致する候補は補完が必要な候補より優先されます。名前付き引数の一致は大文字・小文字を区別します。書き戻しが必要な `ref`/`out` は位置引数で渡します。`in` は名前付き引数でも使用できます。
 - 契約上の失敗順序（[ADR-0004](docs/adr/0004-one-exception-contract-for-emit-and-reflection-completion.md)）：`name` が null → `ArgumentNullException`；名前が存在しない → `MissingMemberException`；該当候補なし → `MissingMethodException`；最適候補の同点 → `AmbiguousMatchException`；`args` が null → `ArgumentNullException`；target 規則違反 → `ArgumentNullException`/`InvalidCastException`；各引数変換失敗 → `InvalidCastException`；呼び出し先の例外はラップされずそのまま伝播します。`Try*` が `false` を返すのはルックアップ段階のみです。
 - バインド済み invoker はメンバー種別・名前・正規化シグネチャをキーとして型アクセサー上にキャッシュされます；公開フラッシュ API はなく、増加量は呼び出し箇所の種類によってのみ制限されます。
 
@@ -113,7 +113,7 @@ foreach (Member m in TypeAccessor.Create(typeof(Foo)).GetMembers())
 - インデクサープロパティは Member ではなく、`CreateGetter` / `CreateSetter` の対象にもなりません。`CreateInvoker` 経由で `get_Item` / `set_Item` を呼び出してください。
 - オープンジェネリック型には型アクセサーがありません。オープンジェネリックメソッドは access で扱う前に型構築する必要があります。
 - `CreateInvoker<TDelegate>()` は `CreateDelegate` を用いて公開の厳密なシグネチャにバインドします；そのバインドは access ではありません。`Ref<T>` や `CreateDelegate` でバインドできない非公開メソッドなどを含む適合バインドは access であり、動的コードが利用できない場合は例外をスローします。
-- `net8.0+` の `CreateSpanInvoker` は呼び出し側の `Span<object?>` バッファー上で動作する access です（参照型の span は `stackalloc` できません）。ボックス化は引き続き発生します。動的コードが利用できない場合は BCL の `MethodInvoker` / `ConstructorInvoker` にフォールバックします。
+- `net8.0+` の `CreateSpanInvoker` は呼び出し側の `Span<object?>` バッファー上で動作する access です（参照型の span は `stackalloc` できません）。ボックス化は引き続き発生します。動的コードが利用できない場合は通常のリフレクション `MethodInfo.Invoke` / `ConstructorInfo.Invoke` にフォールバックし、引数をコピーして変換し、成功時のみ `ref`/`out` を書き戻します。
 - `CanWrite` はその型アクセサーがその Member に書き込めること（コンストラクター実行後の init-only プロパティを含む）を意味します。C# から代入可能であることや `required` の強制を意味するわけではありません。
 - 1 つの名前は最大 1 つの Member のみを識別します。どの宣言が優先されるかは保証されません。Ordinal は保持している型アクセサーの外では識別子になりません。
 
@@ -131,7 +131,7 @@ foreach (Member m in TypeAccessor.Create(typeof(Foo)).GetMembers())
 
 - `CreateInvoker<TDelegate>` は `RequiresDynamicCode` を持つ唯一の公開メンバーです — 適合バインドに動的コードが必要なためです。公開シグネチャ向けの AOT セーフな厳密バインドには `Unreflect<TDelegate>` を使用してください。
 - `TypeAccessor.Create`、`ObjectAccessor.Create`、`CreateFactory(Type)`、および `TDelegate` パラメーターには `DynamicallyAccessedMembers` の和集合が付与されており、トリミング後もアクセサードメインが探索可能なメンバーを保持します。
-- 動的コードが利用できない場合、通常のリフレクションで完了できる access は引き続き完了します（span invoker は BCL の `MethodInvoker`/`ConstructorInvoker` にフォールバックします）；適合型 `Ref<T>` バインドは `NotSupportedException` をスローします。
+- 動的コードが利用できない場合、通常のリフレクションで完了できる access は引き続き完了します（span invoker は通常のリフレクションを使用します）；適合型 `Ref<T>` バインドは `NotSupportedException` をスローします。
 - CI では linux-x64 上の `PublishAot` スモークアプリでこの契約を E2E 検証しています。サテライトパッケージも同様に注釈されています。
 
 静的アクセサーキャッシュは `Type` を強参照でキーに保持するため、収集可能な `AssemblyLoadContext` をピン留めします — コアライブラリはアンロードを保証しません（[キャッシュ調査](https://github.com/Skymly/FastReflection/blob/827160a58d0648e69532b56ac408679f0b4c2c24/docs/research/2026-10-24-cache-alc-unload.md)でプローブ検証済み）。サテライト側のキャッシュは `ConditionalWeakTable` を用いてアセンブリと共に解放されます。
@@ -254,8 +254,8 @@ docs/research/                  設計調査ノート
 dotnet build FastReflection.slnx
 dotnet test tests/FastReflection.Tests/FastReflection.Tests.csproj            # 全ターゲット
 dotnet test tests/FastReflection.Tests/FastReflection.Tests.csproj -f net8.0  # 単一ターゲット
-dotnet run -c Release -p benchmarks/FastReflection.Benchmarks -f net8.0 -- --job short
-dotnet run -c Release -p benchmarks/FastReflection.Benchmarks -f net472 -- --job short
+dotnet run -c Release --project benchmarks/FastReflection.Benchmarks -f net8.0 -- --job short --filter '*'
+dotnet run -c Release --project benchmarks/FastReflection.Benchmarks -f net472 -- --job short --filter '*'
 ```
 
 ## リリース

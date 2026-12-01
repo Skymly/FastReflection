@@ -6,6 +6,8 @@
     <!-- Published for linux-x64 and executed by the Nuke AotSmoke target. -->
     <PublishAot>true</PublishAot>
     <IsPackable>false</IsPackable>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,5 +18,13 @@
          which must work under PublishAot where Assembly.Location is empty. -->
     <Content Include="SmokeDocs.xml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <Target Name="EnforcePatchedAotRuntime" BeforeTargets="ProcessFrameworkReferences">
+    <PropertyGroup>
+      <_CompilerVersion>@(KnownILCompilerPack->WithMetadataValue('TargetFramework', '$(TargetFramework)')->'%(ILCompilerPackVersion)')</_CompilerVersion>
+      <RuntimeFrameworkVersion Condition="'$(TargetFramework)' == 'net8.0' and '$(RuntimeFrameworkVersion)' == '' and '$(_CompilerVersion)' != '' and $([MSBuild]::VersionLessThan('$(_CompilerVersion)', '8.0.33'))">8.0.33</RuntimeFrameworkVersion>
+      <RuntimeFrameworkVersion Condition="'$(TargetFramework)' == 'net10.0' and '$(RuntimeFrameworkVersion)' == '' and '$(_CompilerVersion)' != '' and $([MSBuild]::VersionLessThan('$(_CompilerVersion)', '10.0.14'))">10.0.14</RuntimeFrameworkVersion>
+    </PropertyGroup>
+  </Target>
 
 </Project>

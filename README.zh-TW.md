@@ -82,7 +82,7 @@ Func<object?, object?> convert = ReflectionExtensions.CreateConverter(typeof(int
 ```
 
 - 引數轉換僅限於核准的集合：恆等轉換、參考指派、Unbox、`Nullable<T>`、列舉↔基礎整數，以及 C# 規格定義的基元擴寬（含 `→decimal`，不含 `byte→char`）；`null` 僅適用於可為 Null 的目標。絕不套用使用者自訂轉換、泛型型別推斷、常數窄化與擴充方法搜尋。
-- `params` 支援一般形式或展開形式繫結；選用參數自動填補；無需替換的候選優先於需填補的候選。具名引數比對區分大小寫。
+- `params` 支援一般形式或展開形式繫結；選用參數自動填補；無需替換的候選優先於需填補的候選。具名引數比對區分大小寫。`ref`/`out` 必須依位置傳遞才能寫回；具名 `in` 仍可用。
 - 契約化的失敗順序（[ADR-0004](docs/adr/0004-one-exception-contract-for-emit-and-reflection-completion.md)）：`name` 為 null → `ArgumentNullException`；名稱不存在 → `MissingMemberException`；無適用候選 → `MissingMethodException`；最佳符合平手 → `AmbiguousMatchException`；`args` 為 null → `ArgumentNullException`；target 規則不符 → `ArgumentNullException`/`InvalidCastException`；逐引數轉換失敗 → `InvalidCastException`；被呼叫端例外狀況原樣向上傳遞不包裝。`Try*` 僅於查詢階段回傳 `false`。
 - 繫結後的 invoker 以成員種類、名稱與正規化簽章為索引鍵快取於型別存取器上；不提供公開清除方法，成長僅受限於呼叫端點的多樣性。
 
@@ -113,7 +113,7 @@ foreach (Member m in TypeAccessor.Create(typeof(Foo)).GetMembers())
 - 索引子屬性不是 Member，亦非 `CreateGetter` / `CreateSetter` 的對象。請透過 `CreateInvoker` 呼叫 `get_Item` / `set_Item`。
 - 開放式泛型型別沒有型別存取器。開放式泛型方法必須先建構後方可由 access 涵蓋。
 - `CreateInvoker<TDelegate>()` 使用 `CreateDelegate` 繫結公開精確簽章；該繫結不是 access。調適繫結（包含 `Ref<T>` 與 `CreateDelegate` 無法繫結的非公開方法）才是 access，在動態程式碼不可用時會拋出例外狀況。
-- `net8.0+` 的 `CreateSpanInvoker` 是基於呼叫端 `Span<object?>` 緩衝區的 access（參考型別的 span 無法使用 `stackalloc`）。它仍會進行裝箱。當動態程式碼不可用時，會備援至 BCL `MethodInvoker` / `ConstructorInvoker`。
+- `net8.0+` 的 `CreateSpanInvoker` 是基於呼叫端 `Span<object?>` 緩衝區的 access（參考型別的 span 無法使用 `stackalloc`）。它仍會進行裝箱。當動態程式碼不可用時，會備援至一般反射 `MethodInfo.Invoke` / `ConstructorInfo.Invoke`，複製並轉換引數，僅在成功時寫回 `ref`/`out`。
 - `CanWrite` 表示該型別存取器可寫入該 Member，包含建構後的 init-only 屬性。這並不代表 C# 可直接指派，且不強制驗證 `required`。
 - 一個名稱最多識別一個 Member。不保證哪一個宣告勝出。Ordinal 在您持有的型別存取器之外不具識別意義。
 
@@ -131,7 +131,7 @@ foreach (Member m in TypeAccessor.Create(typeof(Foo)).GetMembers())
 
 - `CreateInvoker<TDelegate>` 是唯一帶有 `RequiresDynamicCode` 的公開成員 —— 調適繫結需要它。`Unreflect<TDelegate>` 則是適用於公開簽章的 AOT 安全精確繫結。
 - `TypeAccessor.Create`、`ObjectAccessor.Create`、`CreateFactory(Type)` 與 `TDelegate` 參數皆標註了 `DynamicallyAccessedMembers` 聯集，使裁剪保留存取器領域可探索的成員。
-- 當動態程式碼不可用時，一般反射能完成的 access 仍可完成（Span invoker 會備援至 BCL `MethodInvoker`/`ConstructorInvoker`）；調適型 `Ref<T>` 繫結則會拋出 `NotSupportedException`。
+- 當動態程式碼不可用時，一般反射能完成的 access 仍可完成（Span invoker 使用一般反射）；調適型 `Ref<T>` 繫結則會拋出 `NotSupportedException`。
 - CI 中的 linux-x64 `PublishAot` 冒煙應用程式會對契約進行端對端驗證。附屬套件亦採用相同的標註規範。
 
 靜態存取器快取會強參考 `Type` 作為索引鍵，這會釘住可回收的 `AssemblyLoadContext` —— 核心程式庫不做卸載承諾（已在[快取研究](https://github.com/Skymly/FastReflection/blob/827160a58d0648e69532b56ac408679f0b4c2c24/docs/research/2026-10-24-cache-alc-unload.md)中以探針驗證）。附屬套件快取採用 `ConditionalWeakTable`，會隨其組件一併釋放。
@@ -254,8 +254,8 @@ docs/research/                  設計研究筆記
 dotnet build FastReflection.slnx
 dotnet test tests/FastReflection.Tests/FastReflection.Tests.csproj            # 全部目標框架
 dotnet test tests/FastReflection.Tests/FastReflection.Tests.csproj -f net8.0  # 單一目標框架
-dotnet run -c Release -p benchmarks/FastReflection.Benchmarks -f net8.0 -- --job short
-dotnet run -c Release -p benchmarks/FastReflection.Benchmarks -f net472 -- --job short
+dotnet run -c Release --project benchmarks/FastReflection.Benchmarks -f net8.0 -- --job short --filter '*'
+dotnet run -c Release --project benchmarks/FastReflection.Benchmarks -f net472 -- --job short --filter '*'
 ```
 
 ## 發布

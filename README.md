@@ -82,7 +82,7 @@ Func<object?, object?> convert = ReflectionExtensions.CreateConverter(typeof(int
 ```
 
 - Argument conversions are the sanctioned set only: identity, reference assignment, unboxing, `Nullable<T>`, enum↔underlying, and C#-spec primitive widening (including `→decimal`, excluding `byte→char`); `null` applies to nullable targets only. User-defined conversions, generic type inference, const narrowing, and extension-method search never apply.
-- `params` binds in normal or expanded form; optional parameters fill; a candidate needing no substitution beats one that fills. Named-argument matching is case-sensitive.
+- `params` binds in normal or expanded form; optional parameters fill; a candidate needing no substitution beats one that fills. Named-argument matching is case-sensitive; named `ref`/`out` parameters make a candidate inapplicable, while named `in` parameters are supported. Pass `ref`/`out` positionally for write-back.
 - Failure order, contractually ([ADR-0004](docs/adr/0004-one-exception-contract-for-emit-and-reflection-completion.md)): null `name` → `ArgumentNullException`; absent name → `MissingMemberException`; no applicable candidate → `MissingMethodException`; best-match tie → `AmbiguousMatchException`; null `args` → `ArgumentNullException`; target rules → `ArgumentNullException`/`InvalidCastException`; per-argument conversion → `InvalidCastException`; a callee exception propagates unwrapped. `Try*` returns `false` on the lookup stages only.
 - Bound invokers are cached on the type accessor, keyed by member kind, name and normalized signature; there is no public flush, and growth is bounded only by call-site variety.
 
@@ -113,7 +113,7 @@ foreach (Member m in TypeAccessor.Create(typeof(Foo)).GetMembers())
 - Indexer properties are not Members, and they are not subjects of `CreateGetter` / `CreateSetter`. Call `get_Item` / `set_Item` through `CreateInvoker`.
 - An open generic type has no type accessor. An open generic method must be constructed before an access can cover it.
 - `CreateInvoker<TDelegate>()` binds a public exact signature with `CreateDelegate`; that bind is not an access. Adaptation, including `Ref<T>` and non-public methods `CreateDelegate` cannot bind, is an access and throws when dynamic code is unavailable.
-- `net8.0+` `CreateSpanInvoker` is an access over the caller's `Span<object?>` buffer (a span of references cannot be `stackalloc`'d). It still boxes. When dynamic code is unavailable it falls back to BCL `MethodInvoker` / `ConstructorInvoker`.
+- `net8.0+` `CreateSpanInvoker` is an access over the caller's `Span<object?>` buffer (a span of references cannot be `stackalloc`'d). It still boxes. When dynamic code is unavailable it uses ordinary `MethodInfo.Invoke` / `ConstructorInfo.Invoke` with copied and converted arguments, copying `ref`/`out` back on success.
 - `CanWrite` means that type accessor can write the Member, including an init-only property after construction. It does not mean C# can assign it, and `required` is not enforced.
 - A name identifies at most one Member. Which declaration wins is not promised. An ordinal is not an identity outside the type accessor you hold.
 
@@ -131,7 +131,7 @@ The packages build with `IsAotCompatible`, so trim, AOT and single-file findings
 
 - `CreateInvoker<TDelegate>` is the only public member carrying `RequiresDynamicCode` — the adapted bind needs it. `Unreflect<TDelegate>` is the AOT-safe exact bind for public signatures.
 - `TypeAccessor.Create`, `ObjectAccessor.Create`, `CreateFactory(Type)` and the `TDelegate` parameter carry `DynamicallyAccessedMembers` union sets, so trimming keeps the members the accessor domain can discover.
-- When dynamic code is unavailable, an access ordinary reflection can complete still completes (the span invokers fall back to BCL `MethodInvoker`/`ConstructorInvoker`); an adapted `Ref<T>` bind throws `NotSupportedException`.
+- When dynamic code is unavailable, an access ordinary reflection can complete still completes (span invokers use `MethodInfo.Invoke` / `ConstructorInfo.Invoke` with copied and converted arguments, copying `ref`/`out` back on success); an adapted `Ref<T>` bind throws `NotSupportedException`.
 - A `PublishAot` smoke app asserts the contract end-to-end on linux-x64 in CI. The satellites annotate the same way.
 
 The static accessor cache keys `Type` strongly, which pins collectible `AssemblyLoadContext`s — the core makes no unload promise (probe-verified in the [cache research](https://github.com/Skymly/FastReflection/blob/827160a58d0648e69532b56ac408679f0b4c2c24/docs/research/2026-10-24-cache-alc-unload.md)). Satellite caches use `ConditionalWeakTable` and release with their assembly.
@@ -255,8 +255,8 @@ docs/research/                  design research notes
 dotnet build FastReflection.slnx
 dotnet test tests/FastReflection.Tests/FastReflection.Tests.csproj            # all legs
 dotnet test tests/FastReflection.Tests/FastReflection.Tests.csproj -f net8.0  # one leg
-dotnet run -c Release -p benchmarks/FastReflection.Benchmarks -f net8.0 -- --job short
-dotnet run -c Release -p benchmarks/FastReflection.Benchmarks -f net472 -- --job short
+dotnet run -c Release --project benchmarks/FastReflection.Benchmarks -f net8.0 -- --job short --filter '*'
+dotnet run -c Release --project benchmarks/FastReflection.Benchmarks -f net472 -- --job short --filter '*'
 ```
 
 ## Releasing

@@ -155,7 +155,7 @@ namespace FastReflection
         /// <param name="target">The object to call; must be compatible with the resolved member — ignored when it is static.</param>
         /// <param name="name">The case-sensitive method name.</param>
         /// <param name="args">The positional arguments; named arguments fill parameters they do not cover.</param>
-        /// <param name="namedArgs">Named arguments matched to parameter names, case-sensitively; an unmatched name makes the candidate inapplicable.</param>
+        /// <param name="namedArgs">Named arguments matched case-sensitively; an unmatched name or a named <see langword="ref"/>/<see langword="out"/> parameter makes the candidate inapplicable. Named <see langword="in"/> parameters are supported.</param>
         /// <param name="typeArguments">Explicit type arguments for a generic method definition, with constraint checks; generic type inference never applies.</param>
         /// <returns>The return value, boxed; null for a void method.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="name"/> is null — or <paramref name="args"/> is null — or <paramref name="target"/> is null on an instance method.</exception>
@@ -179,7 +179,7 @@ namespace FastReflection
         /// <param name="target">The object to call; ignored when the resolved member is static.</param>
         /// <param name="name">The case-sensitive method name.</param>
         /// <param name="args">The positional arguments.</param>
-        /// <param name="namedArgs">Named arguments matched to parameter names, case-sensitively.</param>
+        /// <param name="namedArgs">Named arguments matched case-sensitively; named <see langword="ref"/>/<see langword="out"/> parameters are inapplicable, but named <see langword="in"/> parameters are supported.</param>
         /// <param name="typeArguments">Explicit type arguments for a generic method definition.</param>
         /// <param name="result">The return value, boxed; null when the bind fails.</param>
         /// <returns>False when the name is null or absent, no candidate is applicable, or the best match is a tie; true on a completed call.</returns>
@@ -235,7 +235,7 @@ namespace FastReflection
 
         /// <summary>Produces an instance by resolving a constructor against the supplied arguments. A value type with no applicable declared constructor yields its default value.</summary>
         /// <param name="args">The positional arguments; must not be null.</param>
-        /// <param name="namedArgs">Named arguments matched to parameter names, case-sensitively.</param>
+        /// <param name="namedArgs">Named arguments matched case-sensitively; named <see langword="ref"/>/<see langword="out"/> parameters are inapplicable, but named <see langword="in"/> parameters are supported.</param>
         /// <returns>The new instance.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
         /// <exception cref="MissingMethodException">No declared constructor is applicable, including an unmatched named argument or bad arity.</exception>
@@ -246,7 +246,7 @@ namespace FastReflection
 
         /// <summary><see cref="CreateNew(object?[], IReadOnlyDictionary{string, object?})"/> that returns false on a failed bind instead of throwing.</summary>
         /// <param name="args">The positional arguments.</param>
-        /// <param name="namedArgs">Named arguments matched to parameter names, case-sensitively.</param>
+        /// <param name="namedArgs">Named arguments matched case-sensitively; named <see langword="ref"/>/<see langword="out"/> parameters are inapplicable, but named <see langword="in"/> parameters are supported.</param>
         /// <param name="result">The new instance; null when the bind fails.</param>
         /// <returns>False when no declared constructor is applicable or the best match is a tie.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
@@ -281,7 +281,7 @@ namespace FastReflection
         private readonly bool _nonPublic;
         private readonly Dictionary<string, int> _map;
         private readonly Entry[] _entries;
-        private readonly Member[] _members;
+        private readonly ReadOnlyArray<Member> _members;
         private readonly Func<object?>? _factory;
         private readonly ConcurrentDictionary<BoundSignature, BoundCall> _bound = new();
         private BoundTables? _tables;
@@ -349,7 +349,7 @@ namespace FastReflection
 
             _map = new Dictionary<string, int>(StringComparer.Ordinal);
             _entries = new Entry[pending.Count];
-            _members = new Member[pending.Count];
+            var members = new Member[pending.Count];
 
             // Stable sort: attributed Members first, ascending; LINQ OrderBy keeps ties in enumeration order.
             var ordinal = 0;
@@ -358,11 +358,12 @@ namespace FastReflection
                 .ThenBy(r => r.Key?.Value ?? 0))
             {
                 _entries[ordinal] = candidate.Entry;
-                _members[ordinal] = new Member(candidate.Info, candidate.MemberType, ordinal, candidate.CanRead, candidate.CanWrite);
+                members[ordinal] = new Member(candidate.Info, candidate.MemberType, ordinal, candidate.CanRead, candidate.CanWrite);
                 _map[candidate.Info.Name] = ordinal;
                 ordinal++;
             }
 
+            _members = new ReadOnlyArray<Member>(members);
             _factory = TryCreateFactory(type, allowNonPublicAccessors);
         }
 
@@ -532,7 +533,7 @@ namespace FastReflection
         private BoundCall GetBoundCall(in BoundSignature signature)
         {
             if (_bound.TryGetValue(signature, out var call)) return call;
-            return _bound.GetOrAdd(signature, ResolveBound);
+            return _bound.GetOrAdd(signature.Owned(), ResolveBound);
         }
 
         private BoundCall ResolveBound(BoundSignature signature)

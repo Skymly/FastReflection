@@ -482,6 +482,43 @@ namespace FastReflection.Tests
         // ============================== by-ref write-back ==============================
 
         [Fact]
+        public void RefParam_NullStructSlot_UsesZeroInitializedValue()
+        {
+            var args = new object?[] { null };
+            Assert.Equal(0, Accessor().Invoke(NewTarget(), nameof(BoundSample.ReadSeed), args));
+            Assert.Equal(0, Assert.IsType<Seeded>(args[0]).Value);
+        }
+
+        [Theory]
+        [InlineData(nameof(BoundSample.Store), null)]
+        [InlineData(nameof(BoundSample.Change), 7)]
+        public void NamedWritableByRef_IsRejectedWithoutInvocation(string name, object? initial)
+        {
+            var accessor = Accessor();
+            var target = (BoundSample)NewTarget();
+            var named = Named(("number", initial));
+            Assert.Throws<MissingMethodException>(() => accessor.Invoke(target, name, Array.Empty<object?>(), named, null));
+            Assert.False(accessor.TryInvoke(target, name, Array.Empty<object?>(), named, null, out var result));
+            Assert.Null(result);
+            Assert.Equal(initial, named["number"]);
+            Assert.Equal(0, target.CallCount);
+
+            var positional = new object?[] { initial };
+            accessor.Invoke(target, name, positional);
+            Assert.Equal(42, positional[0]);
+            Assert.Equal(1, target.CallCount);
+        }
+
+        [Fact]
+        public void NamedInArguments_RemainApplicable()
+        {
+            var named = Named(("a", 3), ("b", 4));
+            Assert.Equal(7, Accessor().Invoke(NewTarget(), nameof(BoundSample.SumIn), Array.Empty<object?>(), named, null));
+            Assert.Equal(3, named["a"]);
+            Assert.Equal(4, named["b"]);
+        }
+
+        [Fact]
         public void RefParams_WriteBack_OnSuccess()
         {
             var args = new object?[] { 3, 4 };
@@ -550,6 +587,70 @@ namespace FastReflection.Tests
         }
 
         // ============================== CreateConverter ==============================
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(65)]
+        [InlineData(65535)]
+        public void CreateConverter_CharToDouble_PreservesCode(int code)
+        {
+            var c = (char)code;
+            var converter = ReflectionExtensions.CreateConverter(typeof(char), typeof(double));
+            Assert.Equal((double)code, converter(c));
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(65)]
+        [InlineData(65535)]
+        public void Invoke_CharToDouble_PreservesCode(int code)
+        {
+            var c = (char)code;
+            var accessor = TypeAccessor.Create(typeof(BoundSample));
+            Assert.Equal((double)code, accessor.Invoke(new BoundSample(), nameof(BoundSample.WidenDouble), new object?[] { c }));
+            Assert.Equal((double)code, Accessor().Invoke(NewTarget(), nameof(BoundSample.WidenDouble), new object?[] { c }));
+        }
+
+        [Theory]
+        [InlineData(1.9, 1)]
+        [InlineData(-1.9, -1)]
+        public void CreateConverter_DoubleToInt_TruncatesTowardZero(double value, int expected)
+        {
+            var converter = ReflectionExtensions.CreateConverter(typeof(double), typeof(int));
+            Assert.Equal(expected, converter(value));
+        }
+
+        [Fact]
+        public void CreateConverter_NullableCharToDecimal()
+        {
+            var converter = ReflectionExtensions.CreateConverter(typeof(char?), typeof(decimal?));
+            Assert.Equal(65m, converter((char?)'A'));
+            Assert.Null(converter(null));
+            Assert.Equal(65535m, ReflectionExtensions.CreateConverter(typeof(char), typeof(decimal))(char.MaxValue));
+            Assert.Equal(65m, Accessor().Invoke(NewTarget(), nameof(BoundSample.ToDecimal), new object?[] { 'A' }));
+        }
+
+        [Theory]
+        [InlineData(0f, 0)]
+        [InlineData(65.9f, 65)]
+        [InlineData(65535.9f, 65535)]
+        [InlineData(-0.9f, 0)]
+        public void CreateConverter_FloatToChar_TruncatesTowardZero(float value, int expected)
+        {
+            var converter = ReflectionExtensions.CreateConverter(typeof(float), typeof(char));
+            Assert.Equal((char)expected, converter(value));
+        }
+
+        [Fact]
+        public void CreateConverter_NumericOverflow_ThrowsInvalidCast()
+        {
+            var toChar = ReflectionExtensions.CreateConverter(typeof(float), typeof(char));
+            Assert.Throws<InvalidCastException>(() => toChar(-1f));
+            Assert.Throws<InvalidCastException>(() => toChar(65536f));
+            Assert.Throws<InvalidCastException>(() => toChar(float.NaN));
+            var toInt = ReflectionExtensions.CreateConverter(typeof(decimal), typeof(int));
+            Assert.Throws<InvalidCastException>(() => toInt(decimal.MaxValue));
+        }
 
         [Fact]
         public void CreateConverter_SanctionedSet()

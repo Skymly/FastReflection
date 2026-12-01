@@ -4,6 +4,7 @@ bash --version 2>&1 | head -n 1
 
 set -eo pipefail
 SCRIPT_DIR=$(cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd)
+cd "$SCRIPT_DIR"
 
 ###########################################################################
 # CONFIGURATION
@@ -28,8 +29,16 @@ function FirstJsonValue {
 }
 
 # If dotnet CLI is installed globally, use for execution
-if [[ -x "$(command -v dotnet)" && "$(dotnet --version)" == 0* ]]; then
-    export DOTNET_EXE="$(command -v dotnet)"
+if command -v dotnet >/dev/null 2>&1 && dotnet --version >/dev/null 2>&1; then
+    DOTNET_EXE="$(command -v dotnet)"
+    case "$OSTYPE" in
+        cygwin*|msys*)
+            if [[ "$DOTNET_EXE" != *.exe && -x "$DOTNET_EXE.exe" ]]; then
+                DOTNET_EXE="$DOTNET_EXE.exe"
+            fi
+            ;;
+    esac
+    export DOTNET_EXE
 else
     # Download install script
     DOTNET_INSTALL_FILE="$TEMP_DIRECTORY/dotnet-install.sh"
@@ -48,14 +57,15 @@ else
     # Install by channel or version
     DOTNET_DIRECTORY="$TEMP_DIRECTORY/dotnet-unix"
     if [[ -z ${DOTNET_VERSION+x} ]]; then
-        DOTNET_VERSION="$DOTNET_CHANNEL"
+        "$DOTNET_INSTALL_FILE" --install-dir "$DOTNET_DIRECTORY" --channel "$DOTNET_CHANNEL" --no-path
+    else
+        "$DOTNET_INSTALL_FILE" --install-dir "$DOTNET_DIRECTORY" --version "$DOTNET_VERSION" --no-path
     fi
-    "$DOTNET_INSTALL_FILE" --install-dir "$DOTNET_DIRECTORY" --version "$DOTNET_VERSION" --no-path
     export DOTNET_EXE="$DOTNET_DIRECTORY/dotnet"
     export PATH="$DOTNET_DIRECTORY:$PATH"
 fi
 
 echo "Microsoft (R) .NET SDK version $("$DOTNET_EXE" --version)"
 
-"$DOTNET_EXE" build "$BUILD_PROJECT_FILE" /nodeReuse:false /p:UseSharedCompilation=false -nologo -clp:NoSummary --verbosity quiet
+"$DOTNET_EXE" build "$BUILD_PROJECT_FILE" -nodeReuse:false -p:UseSharedCompilation=false -nologo -clp:NoSummary --verbosity quiet
 "$DOTNET_EXE" run --project "$BUILD_PROJECT_FILE" --no-build -- "$@"

@@ -18,7 +18,7 @@ namespace FastReflection.Binding
         internal readonly Dictionary<string, PropertyInfo[]> Properties;
         internal readonly Dictionary<string, FieldInfo> Fields;
         internal readonly ConstructorInfo[] Ctors;
-        internal readonly string[] MemberNames;
+        internal readonly ReadOnlyArray<string> MemberNames;
 
         private BoundTables(
             [DynamicallyAccessedMembers(TypeAccessor.DiscoveryMemberTypes)]
@@ -34,7 +34,7 @@ namespace FastReflection.Binding
             Properties = properties;
             Fields = fields;
             Ctors = ctors;
-            MemberNames = memberNames;
+            MemberNames = new ReadOnlyArray<string>(memberNames);
         }
 
         /// <summary>Member-discovery enumeration for the bound domain: interface types walk themselves plus inherited interfaces; other types walk the base chain, most-derived first.</summary>

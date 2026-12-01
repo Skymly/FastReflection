@@ -52,6 +52,7 @@ namespace FastReflection.ObjectReader
 
         private bool _closed;
         private bool _exhausted;
+        private bool _hasRows;
         private bool _onRow;
         private bool _hasPendingRow;
         private object? _pendingRow;
@@ -76,6 +77,7 @@ namespace FastReflection.ObjectReader
         /// Creates a reader over <paramref name="source"/> with one column per supplied member name, in
         /// the order supplied — or, when no names are given, one column per <see cref="Member"/> of
         /// <typeparamref name="T"/>'s public <see cref="TypeAccessor"/> in accessor order.
+        /// Selected Members must be readable; validation happens before obtaining the source enumerator.
         /// </summary>
         /// <typeparam name="T">The element type whose public accessor supplies the columns.</typeparam>
         /// <param name="source">The rows to read.</param>
@@ -83,6 +85,7 @@ namespace FastReflection.ObjectReader
         /// <returns>The reader, positioned before the first row.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="source"/> is null.</exception>
         /// <exception cref="MissingMemberException">A supplied name is not a Member of <typeparamref name="T"/>'s public type accessor.</exception>
+        /// <exception cref="InvalidOperationException">A selected Member cannot be read. Select only readable Members explicitly when the default selection includes a write-only Member.</exception>
         public static ObjectReader Create<[DynamicallyAccessedMembers(DiscoveryMemberTypes)] T>(IEnumerable<T> source, params string[] members)
             => Create(typeof(T), source, members);
 
@@ -90,6 +93,7 @@ namespace FastReflection.ObjectReader
         /// Creates a reader over <paramref name="source"/> with one column per supplied member name, in
         /// the order supplied — or, when no names are given, one column per <see cref="Member"/> of
         /// <paramref name="elementType"/>'s public <see cref="TypeAccessor"/> in accessor order.
+        /// Selected Members must be readable; validation happens before obtaining the source enumerator.
         /// </summary>
         /// <param name="elementType">The element type whose public accessor supplies the columns.</param>
         /// <param name="source">The rows to read.</param>
@@ -98,6 +102,7 @@ namespace FastReflection.ObjectReader
         /// <exception cref="ArgumentNullException"><paramref name="elementType"/> or <paramref name="source"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="elementType"/> is an open generic.</exception>
         /// <exception cref="MissingMemberException">A supplied name is not a Member of <paramref name="elementType"/>'s public type accessor.</exception>
+        /// <exception cref="InvalidOperationException">A selected Member cannot be read. Select only readable Members explicitly when the default selection includes a write-only Member.</exception>
         [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "Column types come from the member signatures of the caller-rooted element type — the union keeps each Type reachable but cannot transitively root a column type's own PublicProperties/PublicFields, so GetFieldType's BCL contract is over-promised for user-typed columns (inherent to any user-typed DbDataReader).")]
         public static ObjectReader Create(
             [DynamicallyAccessedMembers(DiscoveryMemberTypes)]
@@ -113,7 +118,10 @@ namespace FastReflection.ObjectReader
             {
                 if (!accessor.TryGetOrdinal(names[i], out var memberOrdinal))
                     throw new MissingMemberException(elementType.FullName, names[i]);
-                var memberType = allMembers[memberOrdinal].Type;
+                var member = allMembers[memberOrdinal];
+                if (!member.CanRead)
+                    throw new InvalidOperationException($"Member '{member.Name}' of '{elementType}' cannot be read by this reader.");
+                var memberType = member.Type;
                 var underlying = Nullable.GetUnderlyingType(memberType);
                 columns[i] = new Column(
                     names[i],
@@ -141,10 +149,12 @@ namespace FastReflection.ObjectReader
         {
             get
             {
-                if (_closed || _exhausted) return false;
-                if (_onRow || _hasPendingRow) return true;
+                if (_closed) return false;
+                if (_hasRows) return true;
+                if (_exhausted) return false;
                 if (_rows.MoveNext())
                 {
+                    _hasRows = true;
                     _pendingRow = _rows.Current;
                     _hasPendingRow = true;
                     return true;
@@ -186,6 +196,7 @@ namespace FastReflection.ObjectReader
             if (_exhausted) return false;
             if (_rows.MoveNext())
             {
+                _hasRows = true;
                 _current = _rows.Current;
                 _onRow = true;
                 return true;
@@ -290,7 +301,7 @@ namespace FastReflection.ObjectReader
         {
             if (GetValue(ordinal) is not byte[] bytes) throw new InvalidCastException();
             var available = SliceLength(bytes.Length, dataOffset);
-            if (buffer == null) return available;
+            if (buffer == null) return bytes.Length;
             var count = Math.Min(available, length);
             Buffer.BlockCopy(bytes, (int)dataOffset, buffer, bufferOffset, count);
             return count;
@@ -303,7 +314,7 @@ namespace FastReflection.ObjectReader
             if (value is not (char[] or string)) throw new InvalidCastException();
             var total = value is string s ? s.Length : ((char[])value).Length;
             var available = SliceLength(total, dataOffset);
-            if (buffer == null) return available;
+            if (buffer == null) return total;
             var count = Math.Min(available, length);
             if (value is string str)
                 str.CopyTo((int)dataOffset, buffer, bufferOffset, count);

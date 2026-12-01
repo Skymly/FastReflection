@@ -113,7 +113,55 @@ namespace FastReflection.XmlDocs.Tests
             Assert.Equal("The values.", parameter.GetXmlDocs());
         }
 
+        [Fact]
+        public void ParamDocs_OnDelegateInvoke_ReadsParamTag()
+        {
+            var invoke = typeof(PredicateMarker).GetMethod("Invoke")!;
+            Assert.Equal("Input-marker", invoke.GetParameters()[0].GetXmlDocs());
+        }
+
+        [Fact]
+        public void ParamDocs_OnDelegateReturn_ReadsReturnsTag()
+        {
+            var invoke = typeof(PredicateMarker).GetMethod("Invoke")!;
+            Assert.Equal("Return-marker", invoke.ReturnParameter.GetXmlDocs());
+        }
+
         // Generic members are documented on the definition in terms of type parameters.
+
+        [Fact]
+        public void Summary_OnNonGenericOverload_ReadsItsOwnEntry()
+        {
+            var method = typeof(Labels).GetMethods().Single(m => m.Name == nameof(Labels.Label) && !m.IsGenericMethod);
+            Assert.Equal("Non-generic label summary.", method.GetXmlDocsSummary());
+        }
+
+        [Fact]
+        public void Summary_OnGenericOverload_ReadsItsOwnEntry()
+        {
+            var method = typeof(Labels).GetMethods().Single(m => m.Name == nameof(Labels.Label) && m.IsGenericMethodDefinition);
+            Assert.Equal("Generic label summary.", method.GetXmlDocsSummary());
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Summary_OnGenericMethod_ResolvesDefinition(bool constructed)
+        {
+            var method = typeof(Labels).GetMethod(nameof(Labels.Echo))!;
+            if (constructed)
+                method = method.MakeGenericMethod(typeof(int));
+            Assert.Equal("Generic echo summary.", method.GetXmlDocsSummary());
+            Assert.Equal("Echo input.", method.GetParameters()[0].GetXmlDocs());
+            Assert.Equal("Echo output.", method.ReturnParameter.GetXmlDocs());
+        }
+
+        [Fact]
+        public void Summary_OnExplicitInterfaceMethod_ReadsItsOwnEntry()
+        {
+            var method = typeof(Labels).GetInterfaceMap(typeof(ILabel)).TargetMethods.Single();
+            Assert.Equal("Explicit run summary.", method.GetXmlDocsSummary());
+        }
 
         [Fact]
         public void Summary_OnOpenGenericMember_ResolvesSignature()
@@ -142,6 +190,13 @@ namespace FastReflection.XmlDocs.Tests
         public void Summary_OnOpenGenericIndexer_ResolvesSignature()
         {
             var indexer = typeof(Box<>).GetProperty("Item")!;
+            Assert.Equal("Indexer summary.", indexer.GetXmlDocsSummary());
+        }
+
+        [Fact]
+        public void Summary_OnClosedGenericIndexer_ResolvesToDefinition()
+        {
+            var indexer = typeof(Box<int>).GetProperty("Item")!;
             Assert.Equal("Indexer summary.", indexer.GetXmlDocsSummary());
         }
 
@@ -332,6 +387,116 @@ namespace FastReflection.XmlDocs.Tests
         }
 
 #if NET9_0_OR_GREATER
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void ExternalNuGet_VersionPrecedence_IsIndependentOfCreationOrder(bool release, bool reverse)
+        {
+            var root = Path.Combine(Path.GetTempPath(), "xmldocs-versions-" + Guid.NewGuid().ToString("N"));
+            var name = "VersionProbe" + Guid.NewGuid().ToString("N");
+            var (externalType, _) = ExternalAssembly(name);
+            var versions = release
+                ? new[] { "1.0.0-alpha", "1.0.0-rc.2", "1.0.0-rc.10", "1.0.0" }
+                : new[] { "1.0.0-alpha", "1.0.0-rc.2", "1.0.0-rc.10" };
+            if (reverse) Array.Reverse(versions);
+            foreach (var version in versions)
+            {
+                var dir = Path.Combine(root, name.ToLowerInvariant(), version, "lib");
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, name + ".xml"), ExternalXml(version));
+            }
+
+            var previous = Environment.GetEnvironmentVariable("NUGET_PACKAGES");
+            Environment.SetEnvironmentVariable("NUGET_PACKAGES", root);
+            try
+            {
+                Assert.Equal(release ? "1.0.0" : "1.0.0-rc.10", externalType.GetXmlDocsSummary());
+                Assert.Equal(string.Empty, externalType.GetXmlDocsSummary(new XmlDocsOptions { ResolveExternalXmlDocs = false }));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("NUGET_PACKAGES", previous);
+                if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void ExternalNuGet_DifferentPackageId_ValidatesIdentityAndPrefersActiveFramework()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "xmldocs-assets-" + Guid.NewGuid().ToString("N"));
+            var name = "AssetProbe" + Guid.NewGuid().ToString("N");
+            var (externalType, image) = ExternalAssembly(name);
+            var (_, wrongImage) = ExternalAssembly("Different" + Guid.NewGuid().ToString("N"));
+            WriteExternalAsset(root, "bad.package", "2.0.0", "lib", "net10.0", name, wrongImage, "wrong identity");
+            WriteExternalAsset(root, "a.package", "1.0.0", "lib", "net8.0", name, image, "wrong framework");
+            WriteExternalAsset(root, "z.package", "1.0.0", "ref", "net10.0", name, image, "matching framework");
+
+            var previous = Environment.GetEnvironmentVariable("NUGET_PACKAGES");
+            Environment.SetEnvironmentVariable("NUGET_PACKAGES", root);
+            try
+            {
+                Assert.Equal("matching framework", externalType.GetXmlDocsSummary());
+                Assert.Equal(string.Empty, externalType.GetXmlDocsSummary(new XmlDocsOptions { ResolveExternalXmlDocs = false }));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("NUGET_PACKAGES", previous);
+                if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void ExternalNuGet_DifferentPackageId_RejectsMismatchedPublicKeyToken()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "xmldocs-token-" + Guid.NewGuid().ToString("N"));
+            var name = "TokenProbe" + Guid.NewGuid().ToString("N");
+            var (externalType, image) = ExternalAssembly(name);
+            var (signedType, signedImage) = ExternalAssembly(name, typeof(FastReflection.TypeAccessor).Assembly.GetName().GetPublicKey());
+            Assert.Empty(externalType.Assembly.GetName().GetPublicKeyToken()!);
+            Assert.NotEmpty(signedType.Assembly.GetName().GetPublicKeyToken()!);
+            WriteExternalAsset(root, "bad.package", "2.0.0", "lib", "net10.0", name, signedImage, "wrong token");
+            WriteExternalAsset(root, "good.package", "1.0.0", "lib", "net10.0", name, image, "matching token");
+
+            var previous = Environment.GetEnvironmentVariable("NUGET_PACKAGES");
+            Environment.SetEnvironmentVariable("NUGET_PACKAGES", root);
+            try
+            {
+                Assert.Equal("matching token", externalType.GetXmlDocsSummary());
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("NUGET_PACKAGES", previous);
+                if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            }
+        }
+
+        private static (Type type, byte[] image) ExternalAssembly(string name, byte[]? publicKey = null)
+        {
+            var identity = new AssemblyName(name);
+            if (publicKey != null) identity.SetPublicKey(publicKey);
+            var builder = new System.Reflection.Emit.PersistedAssemblyBuilder(identity, typeof(object).Assembly);
+            var attribute = typeof(System.Runtime.Versioning.TargetFrameworkAttribute).GetConstructor(new[] { typeof(string) })!;
+            builder.SetCustomAttribute(new System.Reflection.Emit.CustomAttributeBuilder(attribute, new object[] { ".NETCoreApp,Version=v10.0" }));
+            builder.DefineDynamicModule(name).DefineType("Fake.ExternalType", TypeAttributes.Public).CreateType();
+            using var stream = new MemoryStream();
+            builder.Save(stream);
+            var image = stream.ToArray();
+            return (Assembly.Load(image).GetType("Fake.ExternalType")!, image);
+        }
+
+        private static string ExternalXml(string summary)
+            => $"<doc><members><member name=\"T:Fake.ExternalType\"><summary>{summary}</summary></member></members></doc>";
+
+        private static void WriteExternalAsset(string root, string package, string version, string kind, string tfm, string name, byte[] image, string summary)
+        {
+            var directory = Path.Combine(root, package, version, kind, tfm);
+            Directory.CreateDirectory(directory);
+            File.WriteAllBytes(Path.Combine(directory, name + ".dll"), image);
+            File.WriteAllText(Path.Combine(directory, name + ".xml"), ExternalXml(summary));
+        }
+
         [Fact]
         public void ExternalNuGetPackageDocs_ResolveWhenEnabled()
         {

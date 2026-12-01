@@ -10,6 +10,7 @@ dotnet test tests/FastReflection.Tests/FastReflection.Tests.csproj   # append -f
 ./build.cmd Test Coverage                                           # Nuke test + >=90% line-coverage gate
 ./build.cmd Pack                                                    # Pack src/* -> artifacts/ + strong-name check
 ./build.cmd Benchmark                                               # Benchmark regression gate (see docs/benchmarks.md)
+dotnet run -c Release --project benchmarks/FastReflection.Benchmarks -f net8.0 -- --job short --filter '*'
 ```
 
 - [`global.json`](global.json) pins the .NET 10.0 SDK band (`rollForward: latestFeature`).
@@ -19,7 +20,7 @@ dotnet test tests/FastReflection.Tests/FastReflection.Tests.csproj   # append -f
 ## Architecture & Invariants
 
 - **Public-API-only satellites**: `src/FastReflection.ObjectReader/` and `src/FastReflection.XmlDocs/` consume `src/FastReflection/` through its public API only — never add inbound `InternalsVisibleTo` into core. Shipped TFMs and analyzer gates are hoisted in `src/Directory.Build.props`.
-- **Strong naming (ADR-0003)**: [`FastReflection.snk`](FastReflection.snk) signs every project via [`Directory.Build.props`](Directory.Build.props). `AssemblyVersion` is package-major-only; `FileVersion` carries full version. Core `InternalsVisibleTo` carries `Key=` (regenerate with `CspParameters.KeyNumber=2` if `.snk` ever changes — never change post-publish).
+- **Strong naming (ADR-0003)**: [`FastReflection.snk`](FastReflection.snk) signs every project via [`Directory.Build.props`](Directory.Build.props). `AssemblyVersion` is package-major-only; `FileVersion` carries the numeric component of `Version`, without prerelease or build metadata. Core `InternalsVisibleTo` carries `Key=` (regenerate with `CspParameters.KeyNumber=2` if `.snk` ever changes — never change post-publish).
 - **Per-TFM Public API & compatibility**: Maintain shared `PublicAPI.*.txt` + `PublicAPI/<tfm>/` (`net8.0` and `net10.0` share span invokers). Package validation suppressions live in `src/FastReflection/CompatibilitySuppressions.xml`.
 
 ## Gotchas

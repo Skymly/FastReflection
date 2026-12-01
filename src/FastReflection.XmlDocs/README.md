@@ -17,3 +17,5 @@ var options = new XmlDocsOptions { PathToXmlFile = path, ResolveExternalXmlDocs 
 ```
 
 XML files resolve beside the member's assembly (or via `XmlDocsOptions.PathToXmlFile`); parsed files are cached per assembly and release with it. A missing or malformed file yields empty strings and null elements, never an exception.
+
+Resolution prefers an explicit path, then a file beside the assembly, then the application base directory, and finally the enabled NuGet cache fallback. The same-name package is searched first, with NuGet version precedence and deterministic paths. If it misses, a lazy per-cache-root snapshot indexes only paired DLL/XML assets under package `lib` and `ref` framework directories; candidates are ordered by NuGet version, matching target framework, and ordinal path, and the DLL's assembly name and public key token must match.
